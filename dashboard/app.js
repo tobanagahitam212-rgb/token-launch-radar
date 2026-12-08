@@ -295,11 +295,22 @@
     el.addEventListener('input', renderBoard);
     el.addEventListener('change', renderBoard);
   });
-  document.getElementById('f-clear').addEventListener('click', function () {
+  function clearFilters() {
     fSearch.value = ''; fChain.value = ''; fCategory.value = ''; fStatus.value = '';
     fVerdict.value = ''; fTvlMin.value = ''; fTvlMax.value = ''; fSort.value = 'implied-desc';
+  }
+  document.getElementById('f-clear').addEventListener('click', function () {
+    clearFilters();
     renderBoard();
     fSearch.focus();
+  });
+  document.querySelectorAll('[data-chip]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      clearFilters();
+      if (b.dataset.chip === 'farm-now') fVerdict.value = 'farm-now';
+      else fStatus.value = 'watchlist';
+      renderBoard();
+    });
   });
   renderBoard();
 

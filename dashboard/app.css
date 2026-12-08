@@ -132,6 +132,7 @@ section { margin-bottom: var(--space-8); }
 .field input { width: 150px; }
 .field select { max-width: 190px; }
 .field-btn { justify-content: flex-end; }
+.chips { display: flex; gap: 8px; margin: 0 0 var(--space-2); }
 button {
   font: inherit; font-size: 13px; font-weight: 600; color: var(--ink);
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-control);
