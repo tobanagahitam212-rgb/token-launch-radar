@@ -14,7 +14,7 @@
 // verdict says so. The verdict is net dollars per hands-on hour, after gas
 // and after the T-bill carry on the deposit over the hold.
 
-import type { FarmEconomics, FarmStep, SnapshotProtocol } from './types.ts';
+import type { FarmEconomics, FarmStep, Portfolio, PortfolioRow, SnapshotProtocol } from './types.ts';
 import { MODEL } from './types.ts';
 
 /** The plan's deposit, drop share, T-bill rate and farm-now bar: the model's own constants, one source of truth. */
@@ -283,4 +283,51 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, econ: FarmEco
       time: `${econ.hours} hours hands-on over ${econ.hold_days} days`,
     },
   ];
+}
+
+/**
+ * The farm portfolio: the best set of farm-now and marginal rows under a
+ * capital cap and a hands-on-hours cap, greedy by net dollars per hour.
+ * Only farm-now and marginal rows are eligible; skip rows are never picked.
+ * Greedy by density is a deterministic approximation to the knapsack, and
+ * the caps are the model's own constants, so the portfolio is reproducible
+ * from the board alone. Ties break by board rank, so the fill is stable.
+ */
+export function buildPortfolio(
+  rows: readonly { slug: string; name: string; rank: number; expected_value_usd: number; farm: FarmEconomics }[],
+  model: typeof MODEL = MODEL,
+): Portfolio {
+  const eligible = rows
+    .filter((r) => r.farm.verdict !== 'skip')
+    .sort((a, b) => b.farm.net_per_hour_usd - a.farm.net_per_hour_usd || a.rank - b.rank);
+  const picked: PortfolioRow[] = [];
+  let totalCapital = 0;
+  let totalHours = 0;
+  let totalNet = 0;
+  for (const r of eligible) {
+    const cap = totalCapital + r.farm.deposit_usd;
+    const hrs = totalHours + r.farm.hours;
+    if (cap > model.portfolio_capital_cap_usd || hrs > model.portfolio_hours_cap) continue;
+    picked.push({
+      slug: r.slug,
+      name: r.name,
+      rank: r.rank,
+      net_per_hour_usd: r.farm.net_per_hour_usd,
+      net_usd: r.farm.net_usd,
+      deposit_usd: r.farm.deposit_usd,
+      hours: r.farm.hours,
+      expected_value_usd: r.expected_value_usd,
+    });
+    totalCapital = cap;
+    totalHours = hrs;
+    totalNet += r.farm.net_usd;
+  }
+  return {
+    rows: picked,
+    total_net_usd: Math.round(totalNet),
+    total_hours: Math.round(totalHours * 100) / 100,
+    total_capital_usd: totalCapital,
+    capital_cap_usd: model.portfolio_capital_cap_usd,
+    hours_cap: model.portfolio_hours_cap,
+  };
 }

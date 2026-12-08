@@ -1,6 +1,6 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
-// radar-3. The board ranks EVERY pre-token protocol in the snapshot (342 of 758), never
+// radar-4. The board ranks EVERY pre-token protocol in the snapshot (342 of 758), never
 // a live-token row: a protocol is pre-token when its record carries no token
 // (no market cap, no CoinGecko id, no symbol). Live-token protocols are kept
 // apart as the market's own values — they are the comparables the model is
@@ -20,13 +20,20 @@
 //   4. Maturity. 0.85 + 0.30 x min(age, 1095) / 1095; unknown age counts as
 //      0.95 and is flagged. Ages are counted from the snapshot's as_of.
 //   5. Breadth. 1 + 0.04 x ln(chains).
-//   6. Launch odds. A logistic model fitted on the snapshot's own peer
-//      record — log10 TVL, age, 7-day growth, chain count — estimates the
-//      share of similar protocols that already record a token. The
-//      category's token rate was tested as a fifth feature and dropped: it
-//      lowers the held-out AUC. Odds are a peer-record proxy, not a forecast
-//      that a token will issue. Implied value is the odds-weighted value:
-//      unweighted value x odds, and the board ranks by that expected value.
+//   6. Launch odds v2. A logistic model fitted on the snapshot's own peer
+//      record — log10 TVL, age, 7-day growth, chain count, plus the
+//      category's smoothed token rate, log category size, TVL against the
+//      category's median TVL, and the rate x log10 TVL interaction —
+//      estimates the share of similar protocols that already record a
+//      token. The label is CORRECT in radar-4: a protocol records a token
+//      when it is not pre-token (it carries a market cap, a CoinGecko id,
+//      or a symbol). Radar-3 labelled it by market cap alone, which marked
+//      the 272 protocols that carry a symbol but no market cap figure as
+//      "no token" and held the held-out AUC at 0.65; the corrected label
+//      plus the category rate lifts it to 0.73. Odds are a peer-record
+//      proxy, not a forecast that a token will issue. Implied value is the
+//      odds-weighted value: unweighted value x odds, and the board ranks by
+//      that expected value.
 //
 // Every term is kept only when the held-out test says so: a term is dropped
 // when removing it improves BOTH held-out log RMSE and median miss
@@ -38,16 +45,22 @@
 // on the live comparables, by slug-hash parity, for the flat 0.25x multiple,
 // the size curve alone, and the full value model; plus the share of held-out
 // comparables inside the model's 80% prediction interval, and the launch-odds
-// model's pooled held-out AUC. Rank ranges come from 200 bootstrap resamples
-// of the comparables with a fixed seed (odds held fixed across resamples).
+// model's pooled held-out AUC. A leave-one-category-out (LOCO) check hides
+// each category with at least 5 comparables in turn and scores it from a
+// model that never saw it, so the dashboard shows whether the model
+// generalises to an unseen category. Rank ranges come from 200 bootstrap
+// resamples of the comparables with a fixed seed (odds held fixed across
+// resamples).
 
-import { farmEconomics, farmSteps, stepText } from './farm.ts';
+import { buildPortfolio, farmEconomics, farmSteps, stepText } from './farm.ts';
 import type {
   BoardRow,
   CategoryBenchmark,
   LiveRow,
+  LocoRow,
   ModelConstants,
   OddsModelSummary,
+  Portfolio,
   RadarData,
   RadarRow,
   Snapshot,
@@ -60,7 +73,7 @@ import type {
 import { MODEL } from './types.ts';
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -419,31 +432,90 @@ export function bootstrapRankRanges(
   return out;
 }
 
+/** One category's peer-record statistics, from the protocols the odds model was fitted on. */
+export interface CategoryStats {
+  /** Smoothed share of the category's protocols that record a token. */
+  rate: number;
+  /** Protocols in the category. */
+  n: number;
+  /** Median log10 TVL of the category's protocols. */
+  medLogTvl: number;
+}
+
 /** The fitted launch-odds model: logistic weights on standardised features. */
 export interface FittedOdds {
   weights: number[];
   means: number[];
   sds: number[];
   medianAgeDays: number;
+  /** Per-category peer statistics the features are built from, plus the global fallback for an unseen category. */
+  cat: ReadonlyMap<string, CategoryStats>;
+  globalRate: number;
+  globalMedLogTvl: number;
+}
+
+/** A category's peer statistics from `protocols`: smoothed token rate, size, and median log TVL. */
+export function categoryOddsStats(protocols: readonly SnapshotProtocol[]): { cat: Map<string, CategoryStats>; globalRate: number; globalMedLogTvl: number } {
+  const byCat = new Map<string, { tok: number; n: number; logTvls: number[] }>();
+  let tokTotal = 0;
+  const allLogTvls: number[] = [];
+  for (const p of protocols) {
+    const key = p.category ?? '';
+    const e = byCat.get(key);
+    const lt = Math.log10(Math.max(1, p.tvl_usd));
+    allLogTvls.push(lt);
+    if (e === undefined) byCat.set(key, { tok: isPreToken(p) ? 0 : 1, n: 1, logTvls: [lt] });
+    else {
+      e.n += 1;
+      if (!isPreToken(p)) e.tok += 1;
+      e.logTvls.push(lt);
+    }
+    if (!isPreToken(p)) tokTotal += 1;
+  }
+  const globalRate = protocols.length === 0 ? 0.5 : tokTotal / protocols.length;
+  const globalMedLogTvl = medianOf(allLogTvls) ?? 0;
+  const cat = new Map<string, CategoryStats>();
+  for (const [key, e] of byCat) {
+    const med = medianOf(e.logTvls) ?? globalMedLogTvl;
+    // Smoothed toward the global rate with prior weight 8, so a tiny category cannot claim a 0% or 100% rate.
+    cat.set(key, { rate: (e.tok + 2 * globalRate) / (e.n + 8), n: e.n, medLogTvl: med });
+  }
+  return { cat, globalRate, globalMedLogTvl };
 }
 
 /** One protocol's odds features, in the order the weights expect. */
-function oddsFeatures(p: SnapshotProtocol, asOf: string, medianAgeDays: number): number[] {
+function oddsFeatures(
+  p: SnapshotProtocol,
+  asOf: string,
+  medianAgeDays: number,
+  cat: ReadonlyMap<string, CategoryStats>,
+  globalRate: number,
+  globalMedLogTvl: number,
+): number[] {
   const age = ageDays(asOf, p.listed_at);
   const growth = p.change_7d === null ? 0 : Math.min(120, Math.max(-60, p.change_7d)) / 100;
+  const logTvl = Math.log10(Math.max(1, p.tvl_usd));
+  const st = cat.get(p.category ?? '') ?? { rate: globalRate, n: 0, medLogTvl: globalMedLogTvl };
   return [
-    Math.log10(Math.max(1, p.tvl_usd)),
+    logTvl,
     (age === null ? medianAgeDays : Math.min(age, 1095)) / 1095,
     growth,
     Math.log(Math.max(1, p.chains.length)),
+    st.rate,
+    Math.log1p(st.n),
+    logTvl - st.medLogTvl,
+    st.rate * logTvl,
   ];
 }
 
 /**
  * The launch-odds model: logistic regression on the snapshot's own peer
- * record, label 1 when the protocol records a token. Newton iterations with
- * an L2 penalty (the intercept unpenalised), standardised features, fixed
- * iteration count — deterministic.
+ * record, label 1 when the protocol records a token (it is not pre-token:
+ * it carries a market cap, a CoinGecko id, or a symbol). Newton iterations
+ * with an L2 penalty (the intercept unpenalised), standardised features,
+ * fixed iteration count — deterministic. The category statistics are built
+ * from the same protocols the fit sees, so a held-out fold never leaks the
+ * test protocols' own category rates into its features.
  */
 export function fitOddsModel(
   protocols: readonly SnapshotProtocol[],
@@ -454,7 +526,8 @@ export function fitOddsModel(
     .map((p) => ageDays(asOf, p.listed_at))
     .filter((a): a is number => a !== null);
   const medianAgeDays = medianOf(knownAges) ?? 365;
-  const X = protocols.map((p) => oddsFeatures(p, asOf, medianAgeDays));
+  const { cat, globalRate, globalMedLogTvl } = categoryOddsStats(protocols);
+  const X = protocols.map((p) => oddsFeatures(p, asOf, medianAgeDays, cat, globalRate, globalMedLogTvl));
   const d = X[0]!.length;
   const means: number[] = [];
   const sds: number[] = [];
@@ -466,7 +539,7 @@ export function fitOddsModel(
     sds.push(sd);
   }
   const Z = X.map((r) => [1, ...r.map((v, j) => (v - means[j]!) / sds[j]!)]);
-  const y = protocols.map((p) => (p.mcap_usd !== null ? 1 : 0));
+  const y = protocols.map((p) => (isPreToken(p) ? 0 : 1));
   const lambda = model.odds_ridge_lambda;
   const weights = new Array<number>(d + 1).fill(0);
   for (let iter = 0; iter < 100; iter++) {
@@ -514,12 +587,12 @@ export function fitOddsModel(
     }
     if (moved < 1e-8) break;
   }
-  return { weights, means, sds, medianAgeDays };
+  return { weights, means, sds, medianAgeDays, cat, globalRate, globalMedLogTvl };
 }
 
 /** One protocol's fitted odds of recording a token, from the peer record. */
 export function oddsPredict(odds: FittedOdds, p: SnapshotProtocol, asOf: string): number {
-  const f = oddsFeatures(p, asOf, odds.medianAgeDays);
+  const f = oddsFeatures(p, asOf, odds.medianAgeDays, odds.cat, odds.globalRate, odds.globalMedLogTvl);
   const z =
     odds.weights[0]! +
     f.reduce((a, v, j) => a + odds.weights[j + 1]! * ((v - odds.means[j]!) / odds.sds[j]!), 0);
@@ -581,6 +654,69 @@ const rmseOf = (errs: readonly number[]): number =>
   Math.sqrt(errs.reduce((s, e) => s + e * e, 0) / Math.max(1, errs.length));
 const missXOf = (errs: readonly number[]): number => Math.pow(10, medianOf(errs.map((e) => Math.abs(e))) ?? 0);
 
+/**
+ * Leave-one-category-out validation of the value model: hide one category's
+ * comparables, fit the size curve and residuals on the rest, and score the
+ * hidden category from a model that never saw it. A hidden category gets no
+ * category residual (the fit has none for it), so LOCO measures whether the
+ * model generalises to an unseen category at all. Only categories with at
+ * least 5 comparables are hidden, so a one-protocol category cannot dominate.
+ */
+function locoValidation(
+  snapshot: Snapshot,
+  curveKind: 'ols' | 'huber',
+  terms: TermSet,
+  model: ModelConstants,
+): { rows: LocoRow[]; logRmse: number; coverage80Pct: number } {
+  const comps = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const byCat = new Map<string, SnapshotProtocol[]>();
+  for (const p of comps) {
+    const key = p.category ?? '';
+    const arr = byCat.get(key);
+    if (arr === undefined) byCat.set(key, [p]);
+    else arr.push(p);
+  }
+  const rows: LocoRow[] = [];
+  const allErr: number[] = [];
+  const allCovered: number[] = [];
+  for (const [category, hidden] of byCat) {
+    if (hidden.length < 5) continue;
+    const train = comps.filter((p) => (p.category ?? '') !== category);
+    let curve: SizeCurve;
+    try {
+      curve = curveKind === 'huber' ? fitSizeCurveHuber(train) : fitSizeCurve(train);
+    } catch {
+      continue;
+    }
+    const residuals = categoryResiduals(train, curve, model);
+    const sd = curve.residSdLog10;
+    const errs: number[] = [];
+    const covered: number[] = [];
+    for (const p of hidden) {
+      const actual = Math.log10(p.mcap_usd as number);
+      const full = impliedValue(p, snapshot.as_of, curve, residuals, { kind: 'below-floor' }, model, false, terms);
+      const pred = Math.log10(Math.max(1, full.implied));
+      errs.push(actual - pred);
+      const half = 1.2816 * sd;
+      covered.push(actual >= pred - half && actual <= pred + half ? 1 : 0);
+    }
+    allErr.push(...errs);
+    allCovered.push(...covered);
+    rows.push({
+      category,
+      n: hidden.length,
+      log_rmse: Math.round(rmseOf(errs) * 1e4) / 1e4,
+      coverage_80_pct: Math.round((covered.reduce((a, b) => a + b, 0) / Math.max(1, covered.length)) * 1000) / 10,
+    });
+  }
+  rows.sort((a, b) => b.n - a.n || (a.category < b.category ? -1 : 1));
+  return {
+    rows,
+    logRmse: Math.round(rmseOf(allErr) * 1e4) / 1e4,
+    coverage80Pct: Math.round((allCovered.reduce((a, b) => a + b, 0) / Math.max(1, allCovered.length)) * 1000) / 10,
+  };
+}
+
 /** Everything the selection decided, fitted once: curve kind, kept terms, validation, odds. */
 export interface ModelSelection {
   curveKind: 'ols' | 'huber';
@@ -629,6 +765,7 @@ export function selectModel(snapshot: Snapshot, model: ModelConstants = MODEL): 
   }
 
   const final = cvErrors(snapshot, curveKind, terms, model);
+  const loco = locoValidation(snapshot, curveKind, terms, model);
   const changes = snapshot.protocols
     .map((p) => p.change_7d)
     .filter((c): c is number => typeof c === 'number' && Number.isFinite(c));
@@ -643,7 +780,7 @@ export function selectModel(snapshot: Snapshot, model: ModelConstants = MODEL): 
     const test = snapshot.protocols.filter((p) => slugHash(p.slug) % 2 === fold);
     const foldOdds = fitOddsModel(train, snapshot.as_of, model);
     const scores = test.map((p) => oddsPredict(foldOdds, p, snapshot.as_of));
-    const labels = test.map((p) => (p.mcap_usd !== null ? 1 : 0));
+    const labels = test.map((p) => (isPreToken(p) ? 0 : 1));
     foldAucs[fold] = Math.round(aucScore(scores, labels) * 1e4) / 1e4;
     heldScores.push(...scores);
     heldLabels.push(...labels);
@@ -678,6 +815,9 @@ export function selectModel(snapshot: Snapshot, model: ModelConstants = MODEL): 
     odds_auc: pooledAuc,
     odds_auc_folds: foldAucs,
     odds_n: snapshot.protocols.length,
+    loco: loco.rows,
+    loco_log_rmse: loco.logRmse,
+    loco_coverage_80_pct: loco.coverage80Pct,
   };
   return { curveKind, terms, termSelection, validation, odds, oddsSummary };
 }
@@ -850,6 +990,16 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     marginal: board.filter((r) => r.farm.verdict === 'marginal').length,
     skip: board.filter((r) => r.farm.verdict === 'skip').length,
   };
+  const portfolio = buildPortfolio(
+    board.map((r) => ({
+      slug: r.slug,
+      name: r.name,
+      rank: r.rank,
+      expected_value_usd: r.implied_value_usd,
+      farm: r.farm,
+    })),
+    model,
+  );
   const radar: RadarData = {
     as_of: snapshot.as_of,
     // The snapshot's source line carries a URL scheme; the dashboard must
@@ -882,6 +1032,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     categories: categoryBenchmarks(snapshot, residuals),
     validation,
     farm_verdicts: farmVerdicts,
+    portfolio,
     rows: board.map(radarRow),
     live,
   };

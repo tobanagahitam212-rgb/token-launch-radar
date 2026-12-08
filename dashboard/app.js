@@ -108,6 +108,23 @@
     }).join('');
   })();
 
+  // ---------- farm portfolio ----------
+  (function portfolio() {
+    var list = document.getElementById('portfolio-list');
+    var sum = document.getElementById('portfolio-summary');
+    if (!list || !DATA.portfolio) return;
+    var pf = DATA.portfolio;
+    if (sum) {
+      sum.textContent = pf.rows.length + ' farms · Net ' + money(pf.total_net_usd) + ' · ' + pf.total_hours + ' hands-on hours · ' + money(pf.total_capital_usd) + ' capital (caps ' + money(pf.capital_cap_usd) + ' and ' + pf.hours_cap + ' hours).';
+    }
+    list.innerHTML = pf.rows.map(function (r, i) {
+      return '<li><a href="#/detail/' + esc(r.slug) + '"><span class="farm-rank">#' + (i + 1) + ' in portfolio · board #' + r.rank + '</span>' +
+        '<span class="farm-name">' + esc(r.name) + '</span>' +
+        '<span class="farm-net">' + money(r.net_per_hour_usd) + '/hour</span>' +
+        '<span class="farm-sub">Net ' + money(r.net_usd) + ' on a ' + money(r.deposit_usd) + ' deposit · ' + r.hours + ' hours hands-on</span></a></li>';
+    }).join('');
+  })();
+
   // ---------- head-to-head compare ----------
   (function compare() {
     var selA = document.getElementById('cmp-a');
@@ -355,6 +372,12 @@
         return '<tr><td>' + esc(c.category) + '</td><td class="num">' + c.n + '</td><td class="num">' + c.median_mcap_tvl + '</td><td class="num">' + c.residual_log10 + '</td></tr>';
       }).join('');
     }
+    var loco = document.getElementById('loco-body');
+    if (loco && DATA.validation && DATA.validation.loco) {
+      loco.innerHTML = DATA.validation.loco.map(function (r) {
+        return '<tr><td>' + esc(r.category) + '</td><td class="num">' + r.n + '</td><td class="num">' + r.log_rmse + '</td><td class="num">' + r.coverage_80_pct + '%</td></tr>';
+      }).join('');
+    }
   })();
 
   // ---------- detail view ----------
@@ -432,6 +455,7 @@
   var sections = {
     board: document.getElementById('board'),
     farm: document.getElementById('farm-strip'),
+    portfolio: document.getElementById('portfolio'),
     compare: document.getElementById('compare'),
     spotlight: document.getElementById('spotlight'),
     charts: document.querySelector('.charts'),
@@ -443,10 +467,10 @@
 
   function showBoard() {
     detailSection.hidden = true;
-    [sections.board, sections.farm, sections.compare, sections.spotlight, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = false; });
+    [sections.board, sections.farm, sections.portfolio, sections.compare, sections.spotlight, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = false; });
   }
   function showDetail(slug) {
-    [sections.board, sections.farm, sections.compare, sections.spotlight, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = true; });
+    [sections.board, sections.farm, sections.portfolio, sections.compare, sections.spotlight, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = true; });
     detailSection.hidden = false;
     renderDetail(slug);
     window.scrollTo(0, 0);

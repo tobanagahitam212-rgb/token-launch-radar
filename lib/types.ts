@@ -42,6 +42,44 @@ export interface FarmStep {
   time: string;
 }
 
+/** One category's leave-one-category-out (LOCO) result: the value model fitted without this category, tested on it. */
+export interface LocoRow {
+  category: string;
+  /** Live comparables in the hidden category. */
+  n: number;
+  /** Held-out log10 RMSE on the hidden category (curve + no category residual, since the category was unseen). */
+  log_rmse: number;
+  /** Share of the hidden category's comparables inside the model's 80% interval. */
+  coverage_80_pct: number;
+}
+
+/** One row of the farm portfolio: a farm-now or marginal protocol the greedy knapsack picked. */
+export interface PortfolioRow {
+  slug: string;
+  name: string;
+  rank: number;
+  net_per_hour_usd: number;
+  net_usd: number;
+  deposit_usd: number;
+  hours: number;
+  expected_value_usd: number;
+}
+
+/** The farm portfolio: the best set of farm-now and marginal rows under a capital and time cap, greedy by net per hour. */
+export interface Portfolio {
+  rows: PortfolioRow[];
+  /** Total net dollars of the selected rows. */
+  total_net_usd: number;
+  /** Total hands-on hours of the selected rows. */
+  total_hours: number;
+  /** Total deposit capital of the selected rows. */
+  total_capital_usd: number;
+  /** The capital cap the greedy fill respected. */
+  capital_cap_usd: number;
+  /** The hours cap the greedy fill respected. */
+  hours_cap: number;
+}
+
 /** One row's farm economics, all in dollars unless named. */
 export interface FarmEconomics {
   /** The plan's deposit, in dollars: the smallest ladder size that clears $25 net/hour, else the size with the best net/hour. */
@@ -210,6 +248,12 @@ export interface ValidationNumbers {
   odds_auc_folds: [number, number];
   /** Protocols the odds model was fitted and validated on. */
   odds_n: number;
+  /** Leave-one-category-out results, one row per category with at least 5 live comparables. */
+  loco: LocoRow[];
+  /** Pooled LOCO log10 RMSE across all hidden-category comparables. */
+  loco_log_rmse: number;
+  /** Pooled LOCO 80% interval coverage across all hidden-category comparables. */
+  loco_coverage_80_pct: number;
 }
 
 /** Which value-model terms the held-out selection kept. Breadth is dropped when it helps neither held-out metric. */
@@ -238,7 +282,7 @@ export interface OddsModelSummary {
   auc_folds: [number, number];
   /** Protocols fitted and validated on. */
   n: number;
-  /** Logistic weights: [intercept, log10 TVL, age, growth, ln chains], on standardised features. */
+  /** Logistic weights: [intercept, log10 TVL, age, growth, ln chains, category token rate, ln category size, TVL vs category median, category rate x log10 TVL], on standardised features. */
   weights: number[];
   /** Feature means and sds, in the same order as the weights after the intercept. */
   means: number[];
@@ -269,6 +313,10 @@ export interface ModelConstants {
   odds_ridge_lambda: number;
   /** Ladder sizes the farm plan prices, in dollars, smallest first. */
   deposit_ladder_usd: number[];
+  /** Capital cap for the greedy farm portfolio, in dollars. */
+  portfolio_capital_cap_usd: number;
+  /** Hands-on hours cap for the greedy farm portfolio. */
+  portfolio_hours_cap: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -290,6 +338,8 @@ export const MODEL: ModelConstants = {
   farm_now_per_hour_usd: 25,
   odds_ridge_lambda: 1,
   deposit_ladder_usd: [50, 100, 250, 500, 1000, 2500, 5000, 10_000],
+  portfolio_capital_cap_usd: 25_000,
+  portfolio_hours_cap: 10,
 };
 
 /** Everything the dashboard needs: the board, the live set, the benchmarks and the validation. */
@@ -321,6 +371,8 @@ export interface RadarData {
   validation: ValidationNumbers;
   /** How many rows each farm verdict holds. */
   farm_verdicts: { farm_now: number; marginal: number; skip: number };
+  /** The greedy farm portfolio: the best farm-now and marginal rows under the capital and hours caps. */
+  portfolio: Portfolio;
   rows: RadarRow[];
   live: LiveRow[];
 }
