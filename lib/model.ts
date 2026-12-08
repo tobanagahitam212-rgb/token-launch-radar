@@ -1060,6 +1060,21 @@ export function selectModel(snapshot: Snapshot, model: ModelConstants = MODEL): 
     held5Labels.push(...test.map((p) => (isPreToken(p) ? 0 : 1)));
   }
   const pooledAuc5 = Math.round(aucScore(held5Scores, held5Labels) * 1e4) / 1e4;
+  // A still finer 10-fold split, same rule, as a second stability check.
+  const held10Scores: number[] = [];
+  const held10Labels: number[] = [];
+  const fold10Aucs: number[] = [];
+  for (let fold = 0; fold < 10; fold++) {
+    const train = snapshot.protocols.filter((p) => slugHash(p.slug) % 10 !== fold);
+    const test = snapshot.protocols.filter((p) => slugHash(p.slug) % 10 === fold);
+    const foldOdds = fitOddsModel(train, snapshot.as_of, model);
+    const scores = test.map((p) => oddsPredict(foldOdds, p, snapshot.as_of));
+    const labels = test.map((p) => (isPreToken(p) ? 0 : 1));
+    fold10Aucs.push(Math.round(aucScore(scores, labels) * 1e4) / 1e4);
+    held10Scores.push(...scores);
+    held10Labels.push(...labels);
+  }
+  const pooledAuc10 = Math.round(aucScore(held10Scores, held10Labels) * 1e4) / 1e4;
   const platt = fitPlatt(heldScores, heldLabels);
   const eceBefore = eceScore(heldScores, heldLabels);
   const calibratedHeld = heldScores.map((s) => applyPlatt(s, platt));
@@ -1101,6 +1116,8 @@ export function selectModel(snapshot: Snapshot, model: ModelConstants = MODEL): 
     odds_auc: pooledAuc,
     odds_auc_folds: foldAucs,
     odds_auc_5fold: pooledAuc5,
+    odds_auc_10fold: pooledAuc10,
+    odds_auc_10fold_folds: fold10Aucs,
     odds_n: snapshot.protocols.length,
     odds_ece_before: eceBefore,
     odds_ece_after: eceAfter,

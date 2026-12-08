@@ -257,6 +257,8 @@ export interface ValidationNumbers {
   odds_auc_folds: [number, number];
   /** Pooled 5-fold held-out AUC of the launch-odds model (same folds, finer split). */
   odds_auc_5fold: number;
+  odds_auc_10fold: number;
+  odds_auc_10fold_folds: number[];
   /** Protocols the odds model was fitted and validated on. */
   odds_n: number;
   /** Expected calibration error of the raw odds, before Platt calibration (10 bins). */

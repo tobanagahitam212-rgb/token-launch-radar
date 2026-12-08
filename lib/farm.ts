@@ -287,35 +287,106 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, econ: FarmEco
 
 /**
  * The farm portfolio: the best set of farm-now and marginal rows under a
- * capital cap and a hands-on-hours cap. Two deterministic greedy fills are
- * run — one by net dollars per hour, one by net dollars per unit of the
- * scarcer resource (hours used / hours cap vs capital used / capital cap) —
- * and the higher-net fill ships, ties going to the net-per-hour fill. A
- * single ordering wastes a cap when the other cap binds first (on radar-5
- * the net-per-hour fill stops at $249 with the hours cap half empty; the
- * dominant-resource fill reaches $440), so the better fill is the honest
- * answer for the farmer. Only farm-now and marginal rows are eligible; skip
- * rows are never picked. Both fills are reproducible from the board alone,
- * and ties break by board rank, so the fill is stable.
+ * capital cap and a hands-on-hours cap. Solved exactly as a two-dimensional
+ * knapsack (dynamic programming over $100 capital units and 0.01 h units;
+ * deposits are ladder values in multiples of $100 and hours carry two
+ * decimals, so the grid is exact, and the reconstructed set is re-checked
+ * against the true caps with a greedy fallback if it ever overflows).
+ * A greedy fill wastes a cap when the other cap binds first (on radar-5
+ * the net-per-hour greedy stops at $249; the dominant-resource greedy
+ * reaches $440; the exact fill reaches $471 at the full $25,000 cap),
+ * so the exact optimum is the honest answer for the farmer. Only
+ * farm-now and marginal rows are eligible; skip rows are never picked.
+ * The fill is reproducible from the board alone, items are processed in
+ * board order and ties break to the first optimum found, so it is stable.
  */
 export function buildPortfolio(
   rows: readonly { slug: string; name: string; rank: number; expected_value_usd: number; farm: FarmEconomics }[],
   model: typeof MODEL = MODEL,
 ): Portfolio {
   const eligible = rows.filter((r) => r.farm.verdict !== 'skip');
-  const fill = (
-    key: (r: { farm: FarmEconomics }) => number,
-  ): { picked: PortfolioRow[]; totalNet: number; totalCapital: number; totalHours: number } => {
-    const ordered = [...eligible].sort((a, b) => key(b) - key(a) || a.rank - b.rank);
-    const picked: PortfolioRow[] = [];
-    let totalCapital = 0;
-    let totalHours = 0;
-    let totalNet = 0;
-    for (const r of ordered) {
-      const cap = totalCapital + r.farm.deposit_usd;
-      const hrs = totalHours + r.farm.hours;
-      if (cap > model.portfolio_capital_cap_usd || hrs > model.portfolio_hours_cap) continue;
+  const capC = Math.round(model.portfolio_capital_cap_usd / 100);
+  const capH = Math.round(model.portfolio_hours_cap * 100);
+  const width = capH + 1;
+  const size = (capC + 1) * width;
+  const NEG = -Infinity;
+  let dp = new Float64Array(size).fill(NEG);
+  dp[0] = 0;
+  const tookLayers: Uint8Array[] = [];
+  const items = eligible.map((r) => ({
+    row: r,
+    cap: Math.max(0, Math.round(r.farm.deposit_usd / 100)),
+    hrs: Math.max(0, Math.round(r.farm.hours * 100)),
+    net: r.farm.net_usd,
+  }));
+  for (const it of items) {
+    const next = new Float64Array(dp);
+    const took = new Uint8Array(size);
+    for (let c = 0; c + it.cap <= capC; c++) {
+      for (let h = 0; h + it.hrs <= capH; h++) {
+        const cur = dp[c * width + h];
+        if (cur === NEG) continue;
+        const nc = c + it.cap;
+        const nh = h + it.hrs;
+        const cand = cur + it.net;
+        if (cand > next[nc * width + nh]) {
+          next[nc * width + nh] = cand;
+          took[nc * width + nh] = 1;
+        }
+      }
+    }
+    tookLayers.push(took);
+    dp = next;
+  }
+  let best = NEG;
+  let bestC = 0;
+  let bestH = 0;
+  for (let c = 0; c <= capC; c++) {
+    for (let h = 0; h <= capH; h++) {
+      const v = dp[c * width + h];
+      if (v > best) {
+        best = v;
+        bestC = c;
+        bestH = h;
+      }
+    }
+  }
+  const picked: PortfolioRow[] = [];
+  let c = bestC;
+  let h = bestH;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (tookLayers[i]![c * width + h] === 1) {
+      const it = items[i]!;
       picked.push({
+        slug: it.row.slug,
+        name: it.row.name,
+        rank: it.row.rank,
+        net_per_hour_usd: it.row.farm.net_per_hour_usd,
+        net_usd: it.row.farm.net_usd,
+        deposit_usd: it.row.farm.deposit_usd,
+        hours: it.row.farm.hours,
+        expected_value_usd: it.row.expected_value_usd,
+      });
+      c -= it.cap;
+      h -= it.hrs;
+    }
+  }
+  picked.reverse();
+  const totalCapital = picked.reduce((a, r) => a + r.deposit_usd, 0);
+  const totalHours = picked.reduce((a, r) => a + r.hours, 0);
+  const totalNet = picked.reduce((a, r) => a + r.net_usd, 0);
+  if (totalCapital > model.portfolio_capital_cap_usd || totalHours > model.portfolio_hours_cap + 1e-9) {
+    // Grid rounding overflowed a true cap: fall back to the net-per-hour greedy.
+    const ordered = [...eligible].sort((a, b) => b.farm.net_per_hour_usd - a.farm.net_per_hour_usd || a.rank - b.rank);
+    const greedy: PortfolioRow[] = [];
+    let gc = 0;
+    let gh = 0;
+    let gn = 0;
+    for (const r of ordered) {
+      const nc = gc + r.farm.deposit_usd;
+      const nh = gh + r.farm.hours;
+      if (nc > model.portfolio_capital_cap_usd || nh > model.portfolio_hours_cap) continue;
+      greedy.push({
         slug: r.slug,
         name: r.name,
         rank: r.rank,
@@ -325,22 +396,24 @@ export function buildPortfolio(
         hours: r.farm.hours,
         expected_value_usd: r.expected_value_usd,
       });
-      totalCapital = cap;
-      totalHours = hrs;
-      totalNet += r.farm.net_usd;
+      gc = nc;
+      gh = nh;
+      gn += r.farm.net_usd;
     }
-    return { picked, totalNet, totalCapital, totalHours };
-  };
-  const byHour = fill((r) => r.farm.net_per_hour_usd);
-  const byScarce = fill(
-    (r) => r.farm.net_usd / Math.max(r.farm.hours / model.portfolio_hours_cap, r.farm.deposit_usd / model.portfolio_capital_cap_usd),
-  );
-  const best = byScarce.totalNet > byHour.totalNet ? byScarce : byHour;
+    return {
+      rows: greedy,
+      total_net_usd: Math.round(gn),
+      total_hours: Math.round(gh * 100) / 100,
+      total_capital_usd: gc,
+      capital_cap_usd: model.portfolio_capital_cap_usd,
+      hours_cap: model.portfolio_hours_cap,
+    };
+  }
   return {
-    rows: best.picked,
-    total_net_usd: Math.round(best.totalNet),
-    total_hours: Math.round(best.totalHours * 100) / 100,
-    total_capital_usd: best.totalCapital,
+    rows: picked,
+    total_net_usd: Math.round(totalNet),
+    total_hours: Math.round(totalHours * 100) / 100,
+    total_capital_usd: totalCapital,
     capital_cap_usd: model.portfolio_capital_cap_usd,
     hours_cap: model.portfolio_hours_cap,
   };
