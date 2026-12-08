@@ -88,7 +88,10 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.beyond_watchlist} beyond the watchlist, ${radar.off_list_size} off-list)\n` +
+    `token radar: ${radar.accounting.ranked} ranked + ${radar.accounting.live} live-token = ${radar.accounting.total} accounted for\n` +
+    `token radar: size curve ${radar.curve_kind} (OLS ${radar.validation.curve_ols_log_rmse}, Huber ${radar.validation.curve_huber_log_rmse}); terms kept: ${radar.term_selection.filter((t) => t.kept).map((t) => t.term).join(', ') || 'none'}; dropped: ${radar.term_selection.filter((t) => !t.kept).map((t) => t.term).join(', ') || 'none'}\n` +
     `token radar: held-out log RMSE ${radar.validation.log_rmse} (flat 0.25x: ${radar.validation.flat_log_rmse}), median miss x${radar.validation.median_miss_x}, 80% coverage ${radar.validation.coverage_80_pct}%\n` +
+    `token radar: launch odds held-out AUC ${radar.validation.odds_auc} (folds ${radar.validation.odds_auc_folds.join(', ')}), n = ${radar.validation.odds_n}\n` +
     `token radar: farm verdicts — farm now ${radar.farm_verdicts.farm_now}, marginal ${radar.farm_verdicts.marginal}, skip ${radar.farm_verdicts.skip}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')}, ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
