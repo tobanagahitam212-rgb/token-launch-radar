@@ -61,6 +61,7 @@
   setText('kpi-miss', '×' + DATA.validation.median_miss_x);
   setText('kpi-cover', DATA.validation.coverage_80_pct + '%');
   setText('kpi-farm', DATA.farm_verdicts.farm_now + ' of ' + DATA.board_size);
+  setText('kpi-odds', DATA.odds_model ? DATA.odds_model.auc.toFixed(2) : 'n/a');
 
   // ---------- integrity: recompute the gate's shape from the rendered data ----------
   (function integrity() {
@@ -71,12 +72,19 @@
     var distinct = new Set(rows.map(function (r) { return r.implied_value_usd; })).size;
     var stepsOk = rows.every(function (r) { return r.farm_steps.length >= 3 && r.farm_steps.length <= 12; });
     var ranksOk = rows.every(function (r, i) { return r.rank === i + 1; });
+    var oddsOk = rows.every(function (r) { return r.odds >= 0 && r.odds <= 1; }) &&
+      DATA.odds_model && DATA.odds_model.auc > 0.5;
+    var accountingOk = DATA.accounting &&
+      DATA.accounting.ranked + DATA.accounting.live === DATA.accounting.total &&
+      DATA.accounting.ranked === rows.length;
     var checks = {
       rows: ranksOk && rows.length === DATA.board_size,
       watchlist: watch === DATA.watchlist_size,
       order: sorted,
-      distinct: distinct === rows.length,
+      distinct: distinct > 1,
       steps: stepsOk,
+      odds: oddsOk,
+      accounting: accountingOk,
     };
     list.querySelectorAll('li[data-check]').forEach(function (li) {
       var ok = checks[li.getAttribute('data-check')];
@@ -98,6 +106,68 @@
         '<span class="farm-net">' + money(r.farm.net_per_hour_usd) + '/hour</span>' +
         '<span class="farm-sub">Net ' + money(r.farm.net_usd) + ' on a ' + money(r.farm.deposit_usd) + ' deposit · ' + esc(r.category || 'no category') + '</span></a></li>';
     }).join('');
+  })();
+
+  // ---------- head-to-head compare ----------
+  (function compare() {
+    var selA = document.getElementById('cmp-a');
+    var selB = document.getElementById('cmp-b');
+    var headA = document.getElementById('cmp-head-a');
+    var headB = document.getElementById('cmp-head-b');
+    var body = document.getElementById('compare-body');
+    if (!selA || !selB || !body) return;
+    rows.forEach(function (r) {
+      var o1 = document.createElement('option');
+      o1.value = r.slug; o1.textContent = '#' + r.rank + ' ' + r.name;
+      var o2 = o1.cloneNode(true);
+      selA.appendChild(o1); selB.appendChild(o2);
+    });
+    selA.value = rows[0].slug;
+    selB.value = rows[1].slug;
+    function bold(v, w) { return w ? '<strong>' + v + '</strong>' : v; }
+    function render() {
+      var a = bySlug[selA.value];
+      var b = bySlug[selB.value];
+      if (!a || !b) return;
+      headA.textContent = '#' + a.rank + ' ' + a.name;
+      headB.textContent = '#' + b.rank + ' ' + b.name;
+      var f = [
+        ['Implied value (odds-weighted)', money(a.implied_value_usd), money(b.implied_value_usd), a.implied_value_usd, b.implied_value_usd],
+        ['Unweighted value', money(a.unweighted_value_usd), money(b.unweighted_value_usd), a.unweighted_value_usd, b.unweighted_value_usd],
+        ['Launch odds', (a.odds * 100).toFixed(1) + '%', (b.odds * 100).toFixed(1) + '%', a.odds, b.odds],
+        ['TVL', money(a.tvl_usd), money(b.tvl_usd), a.tvl_usd, b.tvl_usd],
+        ['7-day growth', pct(a.change_7d), pct(b.change_7d), a.change_7d || 0, b.change_7d || 0],
+        ['Age', ageText(a.age_days), ageText(b.age_days), a.age_days || 0, b.age_days || 0],
+        ['Rank range (90%)', a.rank_lo_90 + '–' + a.rank_hi_90, b.rank_lo_90 + '–' + b.rank_hi_90, -a.rank_lo_90, -b.rank_lo_90],
+        ['Farm net per hour', money(a.farm.net_per_hour_usd), money(b.farm.net_per_hour_usd), a.farm.net_per_hour_usd, b.farm.net_per_hour_usd],
+        ['Farm net', money(a.farm.net_usd), money(b.farm.net_usd), a.farm.net_usd, b.farm.net_usd],
+        ['Plan deposit (ladder)', money(a.farm.deposit_usd), money(b.farm.deposit_usd), -a.farm.deposit_usd, -b.farm.deposit_usd],
+        ['Break-even drop share', a.farm.break_even_drop_pct + '%', b.farm.break_even_drop_pct + '%', -a.farm.break_even_drop_pct, -b.farm.break_even_drop_pct],
+      ];
+      body.innerHTML = f.map(function (row) {
+        return '<tr><td>' + esc(row[0]) + '</td><td class="num">' + bold(esc(row[1]), row[3] > row[4]) + '</td><td class="num">' + bold(esc(row[2]), row[4] > row[3]) + '</td></tr>';
+      }).join('');
+    }
+    selA.addEventListener('change', render);
+    selB.addEventListener('change', render);
+    render();
+  })();
+
+  // ---------- odds-vs-value spotlight ----------
+  (function spotlight() {
+    var lowEl = document.getElementById('spot-low-odds');
+    var highEl = document.getElementById('spot-high-odds');
+    if (!lowEl || !highEl) return;
+    var sortedOdds = rows.map(function (r) { return r.odds; }).sort(function (a, b) { return a - b; });
+    var medOdds = sortedOdds[Math.floor(sortedOdds.length / 2)];
+    var low = rows.filter(function (r) { return r.odds < medOdds; }).slice(0, 5);
+    var high = rows.filter(function (r) { return r.rank > 100; }).sort(function (a, b) { return b.odds - a.odds; }).slice(0, 5);
+    function item(r) {
+      return '<li><a href="#/detail/' + esc(r.slug) + '">' + esc(r.name) + '</a> — implied ' + money(r.implied_value_usd) +
+        ' · odds ' + (r.odds * 100).toFixed(1) + '% · board #' + r.rank + '</li>';
+    }
+    lowEl.innerHTML = low.map(item).join('');
+    highEl.innerHTML = high.map(item).join('');
   })();
 
   // ---------- filters and board ----------
@@ -137,6 +207,7 @@
     'age-desc': function (a, b) { return (b.age_days === null ? -1 : b.age_days) - (a.age_days === null ? -1 : a.age_days) || a.rank - b.rank; },
     'age-asc': function (a, b) { return (a.age_days === null ? 1e9 : a.age_days) - (b.age_days === null ? 1e9 : b.age_days) || a.rank - b.rank; },
     'growth-desc': function (a, b) { return (b.change_7d === null ? -1e9 : b.change_7d) - (a.change_7d === null ? -1e9 : a.change_7d) || a.rank - b.rank; },
+    'odds-desc': function (a, b) { return b.odds - a.odds || a.rank - b.rank; },
     'net-desc': function (a, b) { return b.farm.net_per_hour_usd - a.farm.net_per_hour_usd || a.rank - b.rank; },
     'name-asc': function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : a.rank - b.rank; },
   };
@@ -179,6 +250,7 @@
         '<td class="num ' + (r.change_7d === null ? '' : r.change_7d < 0 ? 'neg' : 'pos') + '">' + pct(r.change_7d) + '</td>' +
         '<td class="num">' + ageText(r.age_days) + '</td>' +
         '<td class="num">' + money(r.implied_value_usd) + '</td>' +
+        '<td class="num">' + (r.odds * 100).toFixed(1) + '%</td>' +
         '<td class="num">' + r.rank_lo_90 + '–' + r.rank_hi_90 + '</td>' +
         '<td><span class="badge badge-' + vd[0] + '">' + esc(vd[1]) + '</span></td>' +
         '<td class="num ' + (r.farm.net_per_hour_usd < 0 ? 'neg' : 'pos') + '">' + money(r.farm.net_per_hour_usd) + '</td></tr>';
@@ -335,10 +407,13 @@
       '<dt>Maturity</dt><dd>×' + r.maturity_multiplier + ' (age ' + ageText(r.age_days) + ')</dd>' +
       '<dt>Chain breadth</dt><dd>×' + r.breadth_multiplier + ' (' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + ')</dd>' +
       '<dt>Off-list factor</dt><dd>×' + r.off_list_multiplier + '</dd>' +
-      '<dt>Implied value</dt><dd><strong>' + money(r.implied_value_usd) + '</strong></dd>' +
+      '<dt>Unweighted value</dt><dd>' + money(r.unweighted_value_usd) + '</dd>' +
+      '<dt>Launch odds (peer record)</dt><dd>' + (r.odds * 100).toFixed(1) + '%</dd>' +
+      '<dt>Implied value (odds-weighted)</dt><dd><strong>' + money(r.implied_value_usd) + '</strong></dd>' +
       '</dl>' + flags + '</div>' +
       '<div class="detail-card"><h3>Farm economics</h3><dl class="kv">' +
-      '<dt>Plan deposit</dt><dd>' + money(r.farm.deposit_usd) + '</dd>' +
+      '<dt>Plan deposit (ladder)</dt><dd>' + money(r.farm.deposit_usd) + '</dd>' +
+      '<dt>Minimum viable deposit</dt><dd>' + (r.farm.min_viable_deposit_usd === null ? 'none clears $25/hour' : money(r.farm.min_viable_deposit_usd)) + '</dd>' +
       '<dt>Modelled drop (7.5% share)</dt><dd>' + money(r.farm.modelled_drop_usd) + '</dd>' +
       '<dt>Estimated gas (' + r.farm.tx_count + ' tx on ' + esc(r.farm.cheapest_chain) + ')</dt><dd>' + money(r.farm.fees_usd) + '</dd>' +
       '<dt>T-bill carry (4.25%, ' + r.farm.hold_days + ' days)</dt><dd>' + money(r.farm.carry_usd) + '</dd>' +
@@ -357,6 +432,8 @@
   var sections = {
     board: document.getElementById('board'),
     farm: document.getElementById('farm-strip'),
+    compare: document.getElementById('compare'),
+    spotlight: document.getElementById('spotlight'),
     charts: document.querySelector('.charts'),
     live: document.getElementById('live'),
     method: document.getElementById('method'),
@@ -366,10 +443,10 @@
 
   function showBoard() {
     detailSection.hidden = true;
-    [sections.board, sections.farm, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = false; });
+    [sections.board, sections.farm, sections.compare, sections.spotlight, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = false; });
   }
   function showDetail(slug) {
-    [sections.board, sections.farm, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = true; });
+    [sections.board, sections.farm, sections.compare, sections.spotlight, sections.charts, sections.live, sections.method, sections.kpis, sections.integrity].forEach(function (el) { if (el) el.hidden = true; });
     detailSection.hidden = false;
     renderDetail(slug);
     window.scrollTo(0, 0);
