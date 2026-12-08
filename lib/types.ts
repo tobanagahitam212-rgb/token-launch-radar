@@ -44,9 +44,11 @@ export interface FarmStep {
 
 /** One row's farm economics, all in dollars unless named. */
 export interface FarmEconomics {
-  /** The plan's deposit, in dollars. */
+  /** The plan's deposit, in dollars: the smallest ladder size that clears $25 net/hour, else the size with the best net/hour. */
   deposit_usd: number;
-  /** The modelled airdrop value: (deposit / TVL) x implied x drop share. */
+  /** The smallest ladder deposit that clears $25 net/hour, or null when no ladder size does. */
+  min_viable_deposit_usd: number | null;
+  /** The modelled airdrop value: (deposit / TVL) x expected value x drop share. */
   modelled_drop_usd: number;
   /** Estimated gas for the plan's transactions, on the cheapest chain. */
   fees_usd: number;
@@ -108,6 +110,12 @@ export interface BoardRow {
     off_list_multiplier: number;
     age_days: number | null;
     flags: string[];
+    /** The implied value before the odds weight: the token's value if the record stayed as it is. */
+    unweighted_value_usd: number;
+    /** The fitted peer-record odds that a protocol of this shape records a token (0..1). */
+    odds: number;
+    /** The odds-weighted value this row is ranked by; equal to implied_value_usd. */
+    expected_value_usd: number;
   };
   farm: FarmEconomics;
   farm_steps: string[];
@@ -134,6 +142,12 @@ export interface RadarRow {
   off_list_multiplier: number;
   category_residual_log10: number;
   flags: string[];
+  /** The fitted peer-record odds that a protocol of this shape records a token (0..1). */
+  odds: number;
+  /** The implied value before the odds weight. */
+  unweighted_value_usd: number;
+  /** The odds-weighted value this row is ranked by; equal to implied_value_usd. */
+  expected_value_usd: number;
   farm: FarmEconomics;
   /** The 8 farm steps, exactly as board.json carries them, so the page and the board can never disagree. */
   farm_steps: string[];
@@ -183,6 +197,54 @@ export interface ValidationNumbers {
   coverage_80_pct: number;
   /** The 5th percentile of the snapshot's change_7d, the farm exit trigger. */
   exit_trigger_pct: number;
+  /** Which size curve the held-out comparison selected: OLS, or Huber when it wins held-out. */
+  curve_kind: 'ols' | 'huber';
+  /** Held-out log RMSE of the OLS curve (all terms) and of the Huber curve (all terms). */
+  curve_ols_log_rmse: number;
+  curve_huber_log_rmse: number;
+  /** One row per value-model term: kept unless removing it improves BOTH held-out log RMSE and median miss. */
+  term_selection: TermSelectionRow[];
+  /** Pooled 2-fold held-out AUC of the launch-odds model. */
+  odds_auc: number;
+  /** Per-fold held-out AUC of the launch-odds model. */
+  odds_auc_folds: [number, number];
+  /** Protocols the odds model was fitted and validated on. */
+  odds_n: number;
+}
+
+/** Which value-model terms the held-out selection kept. Breadth is dropped when it helps neither held-out metric. */
+export interface TermSet {
+  category: boolean;
+  growth: boolean;
+  maturity: boolean;
+  breadth: boolean;
+}
+
+/** One term's held-out ablation result. */
+export interface TermSelectionRow {
+  term: 'category' | 'growth' | 'maturity' | 'breadth';
+  kept: boolean;
+  full_log_rmse: number;
+  ablated_log_rmse: number;
+  full_median_miss_x: number;
+  ablated_median_miss_x: number;
+}
+
+/** The fitted launch-odds model, as the dashboard states it. */
+export interface OddsModelSummary {
+  /** Pooled 2-fold held-out AUC. */
+  auc: number;
+  /** Per-fold held-out AUC. */
+  auc_folds: [number, number];
+  /** Protocols fitted and validated on. */
+  n: number;
+  /** Logistic weights: [intercept, log10 TVL, age, growth, ln chains], on standardised features. */
+  weights: number[];
+  /** Feature means and sds, in the same order as the weights after the intercept. */
+  means: number[];
+  sds: number[];
+  /** Median age in days used when a protocol's listed date is unknown. */
+  median_age_days: number;
 }
 
 /** The model's constants, as the dashboard states them. Every number the model uses is here. */
@@ -203,6 +265,10 @@ export interface ModelConstants {
   drop_share_pct: number;
   tbill_pct: number;
   farm_now_per_hour_usd: number;
+  /** L2 penalty on the launch-odds logistic fit, keeping its weights finite. */
+  odds_ridge_lambda: number;
+  /** Ladder sizes the farm plan prices, in dollars, smallest first. */
+  deposit_ladder_usd: number[];
 }
 
 export const MODEL: ModelConstants = {
@@ -222,6 +288,8 @@ export const MODEL: ModelConstants = {
   drop_share_pct: 7.5,
   tbill_pct: 4.25,
   farm_now_per_hour_usd: 25,
+  odds_ridge_lambda: 1,
+  deposit_ladder_usd: [50, 100, 250, 500, 1000, 2500, 5000, 10_000],
 };
 
 /** Everything the dashboard needs: the board, the live set, the benchmarks and the validation. */
@@ -239,6 +307,16 @@ export interface RadarData {
   off_list_size: number;
   /** The fitted size curve: log10(mcap) = intercept + slope x log10(TVL). */
   size_curve: { intercept: number; slope: number; n: number; resid_sd_log10: number };
+  /** Which size curve the held-out comparison selected. */
+  curve_kind: 'ols' | 'huber';
+  /** The value-model terms the held-out selection kept. */
+  terms: TermSet;
+  /** One row per value-model term, with its held-out ablation result. */
+  term_selection: TermSelectionRow[];
+  /** The fitted launch-odds model, with its held-out AUC. */
+  odds_model: OddsModelSummary;
+  /** Every protocol accounted for: ranked pre-token rows plus live-token protocols. */
+  accounting: { ranked: number; live: number; total: number };
   categories: CategoryBenchmark[];
   validation: ValidationNumbers;
   /** How many rows each farm verdict holds. */
