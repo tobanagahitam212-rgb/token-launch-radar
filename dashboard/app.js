@@ -407,6 +407,16 @@
         return '<tr><td>' + esc(r.chain) + '</td><td class="num">' + r.n + '</td><td class="num">' + r.auc + '</td></tr>';
       }).join('');
     }
+    var wb = document.getElementById('weights-body');
+    if (wb && DATA.odds_model && DATA.odds_model.weights && DATA.odds_model.feature_names) {
+      var wrows = DATA.odds_model.feature_names.map(function (n, i) {
+        return { name: n, w: DATA.odds_model.weights[i + 1] };
+      }).sort(function (a, b) { return Math.abs(b.w) - Math.abs(a.w); });
+      wb.innerHTML = '<tr><td>Intercept (base log-odds)</td><td class="num">' + DATA.odds_model.weights[0] + '</td></tr>' +
+        wrows.map(function (r) {
+          return '<tr><td>' + esc(r.name) + '</td><td class="num">' + r.w + '</td></tr>';
+        }).join('');
+    }
   })();
 
   // ---------- detail view ----------
