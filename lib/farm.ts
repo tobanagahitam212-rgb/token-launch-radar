@@ -2,14 +2,17 @@
 // and whether it is worth doing at all.
 //
 // Every number is derived from the protocol's own record (category, chains, TVL,
-// age) and the implied value the model computed — never from a hand-written list
+// age) and the expected value the model computed — never from a hand-written list
 // of names. Gas figures are estimates, labelled as estimates in every step that
 // carries one; the chain table below is the estimate's whole source.
 //
 // The economics are pro-rata: a farmer's share of a future drop is their share
-// of the TVL, (deposit / TVL), times the implied value, times the drop share.
-// The verdict is net dollars per hands-on hour, after gas and after the T-bill
-// carry on the deposit over the hold.
+// of the TVL, (deposit / TVL), times the expected value, times the drop share.
+// The deposit is sized to the protocol: the smallest size on the ladder
+// ($50 to $10,000) whose net dollars per hands-on hour clear $25; when no
+// size clears it, the plan takes the size with the best net per hour and the
+// verdict says so. The verdict is net dollars per hands-on hour, after gas
+// and after the T-bill carry on the deposit over the hold.
 
 import type { FarmEconomics, FarmStep, SnapshotProtocol } from './types.ts';
 import { MODEL } from './types.ts';
@@ -19,6 +22,8 @@ const PLAN_DEPOSIT_USD = MODEL.plan_deposit_usd;
 const DROP_SHARE_PCT = MODEL.drop_share_pct;
 const TBILL_PCT = MODEL.tbill_pct;
 const FARM_NOW_PER_HOUR_USD = MODEL.farm_now_per_hour_usd;
+/** Deposit sizes the plan prices, smallest first: the ladder the deposit is chosen from. */
+const DEPOSIT_LADDER_USD = MODEL.deposit_ladder_usd;
 /** Transactions in a plan: setup 2 + one a week over the hold + exit 1. */
 export const PLAN_TX_BASE = 3;
 /** Hands-on setup and exit time, in hours: 45 minutes. */
@@ -72,14 +77,6 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-/** How much capital one farm position needs, from the protocol's own TVL. */
-export function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 1_000_000_000) return 250;
-  if (p.tvl_usd >= 100_000_000) return 150;
-  if (p.tvl_usd >= 10_000_000) return 100;
-  return 50;
-}
-
 /** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
 export function holdDaysFor(age: number | null): number {
   if (age === null) return 45;
@@ -91,10 +88,18 @@ export function holdDaysFor(age: number | null): number {
 /** The whole dollars of a number, rounded. */
 const whole = (n: number): number => Math.round(n);
 
-/** The plan's economics for one protocol at one implied value. */
+/** Net dollars and net dollars per hour for one deposit size. */
+function netFor(deposit: number, tvlUsd: number, expectedUsd: number, fees: number, carryRate: number, hours: number): { net: number; netPerHour: number } {
+  const modelledDrop = (deposit / tvlUsd) * expectedUsd * (DROP_SHARE_PCT / 100);
+  const carry = (deposit * TBILL_PCT) / 100 * carryRate;
+  const net = modelledDrop - fees - carry;
+  return { net, netPerHour: net / hours };
+}
+
+/** The plan's economics for one protocol at one expected value. */
 export function farmEconomics(
   p: SnapshotProtocol,
-  impliedUsd: number,
+  expectedUsd: number,
   age: number | null,
   exitTriggerPct: number,
 ): FarmEconomics {
@@ -106,15 +111,32 @@ export function farmEconomics(
   const txCount = PLAN_TX_BASE + weeks;
   const hours = PLAN_SETUP_HOURS + weeks * PLAN_WEEKLY_HOURS;
   const fees = whole(txCount * gasUsd);
-  const carry = whole((PLAN_DEPOSIT_USD * TBILL_PCT) / 100 * (holdDays / 365));
-  const modelledDrop = (PLAN_DEPOSIT_USD / p.tvl_usd) * impliedUsd * (DROP_SHARE_PCT / 100);
+  const carryRate = holdDays / 365;
+  // The deposit ladder: the smallest size that clears the farm-now bar, else
+  // the size with the best net per hour (the largest when the protocol pays,
+  // the smallest when it does not, since net per hour is linear in deposit).
+  let deposit = PLAN_DEPOSIT_USD;
+  let bestNetPerHour = -Infinity;
+  let minViable: number | null = null;
+  for (const size of DEPOSIT_LADDER_USD) {
+    const { netPerHour } = netFor(size, p.tvl_usd, expectedUsd, fees, carryRate, hours);
+    if (netPerHour > bestNetPerHour) {
+      bestNetPerHour = netPerHour;
+      deposit = size;
+    }
+    if (minViable === null && netPerHour >= FARM_NOW_PER_HOUR_USD) minViable = size;
+  }
+  if (minViable !== null) deposit = minViable;
+  const modelledDrop = (deposit / p.tvl_usd) * expectedUsd * (DROP_SHARE_PCT / 100);
+  const carry = whole((deposit * TBILL_PCT) / 100 * carryRate);
   const net = modelledDrop - fees - carry;
   const netPerHour = net / hours;
   const verdict: FarmEconomics['verdict'] =
     netPerHour >= FARM_NOW_PER_HOUR_USD ? 'farm-now' : net >= 0 ? 'marginal' : 'skip';
-  const breakEven = ((fees + carry) * p.tvl_usd) / (PLAN_DEPOSIT_USD * impliedUsd) * 100;
+  const breakEven = ((fees + carry) * p.tvl_usd) / (deposit * expectedUsd) * 100;
   return {
-    deposit_usd: PLAN_DEPOSIT_USD,
+    deposit_usd: deposit,
+    min_viable_deposit_usd: minViable,
     modelled_drop_usd: whole(modelledDrop),
     fees_usd: fees,
     tx_count: txCount,
@@ -130,7 +152,7 @@ export function farmEconomics(
     hours: Math.round(hours * 100) / 100,
     hold_days: holdDays,
     sensitivity_net_usd: SENSITIVITY_PCT.map((pct) =>
-      whole((PLAN_DEPOSIT_USD / p.tvl_usd) * impliedUsd * (pct / 100) - fees - carry),
+      whole((deposit / p.tvl_usd) * expectedUsd * (pct / 100) - fees - carry),
     ),
   };
 }
@@ -201,11 +223,12 @@ function money(n: number): string {
  * A protocol's farm plan: eight steps in a first / weekly / before-exit shape,
  * each with an explicit cost and time, plus the plan's total cost and verdict.
  * Derived from the protocol's own record (category, chains, TVL, age) and the
- * economics above — never from a hand-written list of names.
+ * economics above — never from a hand-written list of names. The deposit is
+ * the ladder size the economics chose, so the action and the numbers agree.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null, econ: FarmEconomics): FarmStep[] {
   const chain = chainOf(p);
-  const capital = capitalFor(p);
+  const capital = econ.deposit_usd;
   const action = actionFor(p, capital, chain);
   const verdictLine =
     econ.verdict === 'farm-now'
@@ -214,6 +237,10 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, econ: FarmEco
         ? `Verdict: marginal. The plan nets about ${money(econ.net_usd)}, below ${money(FARM_NOW_PER_HOUR_USD)} an hour, so farm it only with idle capital.`
         : `Verdict: skip. The plan nets about ${money(econ.net_usd)} after costs, so the capital earns more elsewhere.`;
   const totalCost = capital + econ.fees_usd + econ.carry_usd;
+  const ladderLine =
+    econ.min_viable_deposit_usd !== null
+      ? `The deposit is ${money(capital)}: the smallest size on the $50–$10,000 ladder that clears ${money(FARM_NOW_PER_HOUR_USD)} an hour.`
+      : `No size on the $50–$10,000 ladder clears ${money(FARM_NOW_PER_HOUR_USD)} an hour, so the plan is priced at the size with the best net per hour.`;
   return [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
@@ -251,7 +278,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, econ: FarmEco
       time: '5 minutes to check',
     },
     {
-      text: `${verdictLine} Total plan cost: ${money(totalCost)} (${money(capital)} capital + ${money(econ.fees_usd)} estimated gas + ${money(econ.carry_usd)} T-bill carry). Modelled drop at a ${econ.drop_share_pct}% drop share: ${money(econ.modelled_drop_usd)}.`,
+      text: `${verdictLine} ${ladderLine} Total plan cost: ${money(totalCost)} (${money(capital)} capital + ${money(econ.fees_usd)} estimated gas + ${money(econ.carry_usd)} T-bill carry). Modelled drop at a ${econ.drop_share_pct}% drop share: ${money(econ.modelled_drop_usd)}.`,
       cost: `total ${money(totalCost)}`,
       time: `${econ.hours} hours hands-on over ${econ.hold_days} days`,
     },
