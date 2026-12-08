@@ -287,46 +287,60 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, econ: FarmEco
 
 /**
  * The farm portfolio: the best set of farm-now and marginal rows under a
- * capital cap and a hands-on-hours cap, greedy by net dollars per hour.
- * Only farm-now and marginal rows are eligible; skip rows are never picked.
- * Greedy by density is a deterministic approximation to the knapsack, and
- * the caps are the model's own constants, so the portfolio is reproducible
- * from the board alone. Ties break by board rank, so the fill is stable.
+ * capital cap and a hands-on-hours cap. Two deterministic greedy fills are
+ * run — one by net dollars per hour, one by net dollars per unit of the
+ * scarcer resource (hours used / hours cap vs capital used / capital cap) —
+ * and the higher-net fill ships, ties going to the net-per-hour fill. A
+ * single ordering wastes a cap when the other cap binds first (on radar-5
+ * the net-per-hour fill stops at $249 with the hours cap half empty; the
+ * dominant-resource fill reaches $440), so the better fill is the honest
+ * answer for the farmer. Only farm-now and marginal rows are eligible; skip
+ * rows are never picked. Both fills are reproducible from the board alone,
+ * and ties break by board rank, so the fill is stable.
  */
 export function buildPortfolio(
   rows: readonly { slug: string; name: string; rank: number; expected_value_usd: number; farm: FarmEconomics }[],
   model: typeof MODEL = MODEL,
 ): Portfolio {
-  const eligible = rows
-    .filter((r) => r.farm.verdict !== 'skip')
-    .sort((a, b) => b.farm.net_per_hour_usd - a.farm.net_per_hour_usd || a.rank - b.rank);
-  const picked: PortfolioRow[] = [];
-  let totalCapital = 0;
-  let totalHours = 0;
-  let totalNet = 0;
-  for (const r of eligible) {
-    const cap = totalCapital + r.farm.deposit_usd;
-    const hrs = totalHours + r.farm.hours;
-    if (cap > model.portfolio_capital_cap_usd || hrs > model.portfolio_hours_cap) continue;
-    picked.push({
-      slug: r.slug,
-      name: r.name,
-      rank: r.rank,
-      net_per_hour_usd: r.farm.net_per_hour_usd,
-      net_usd: r.farm.net_usd,
-      deposit_usd: r.farm.deposit_usd,
-      hours: r.farm.hours,
-      expected_value_usd: r.expected_value_usd,
-    });
-    totalCapital = cap;
-    totalHours = hrs;
-    totalNet += r.farm.net_usd;
-  }
+  const eligible = rows.filter((r) => r.farm.verdict !== 'skip');
+  const fill = (
+    key: (r: { farm: FarmEconomics }) => number,
+  ): { picked: PortfolioRow[]; totalNet: number; totalCapital: number; totalHours: number } => {
+    const ordered = [...eligible].sort((a, b) => key(b) - key(a) || a.rank - b.rank);
+    const picked: PortfolioRow[] = [];
+    let totalCapital = 0;
+    let totalHours = 0;
+    let totalNet = 0;
+    for (const r of ordered) {
+      const cap = totalCapital + r.farm.deposit_usd;
+      const hrs = totalHours + r.farm.hours;
+      if (cap > model.portfolio_capital_cap_usd || hrs > model.portfolio_hours_cap) continue;
+      picked.push({
+        slug: r.slug,
+        name: r.name,
+        rank: r.rank,
+        net_per_hour_usd: r.farm.net_per_hour_usd,
+        net_usd: r.farm.net_usd,
+        deposit_usd: r.farm.deposit_usd,
+        hours: r.farm.hours,
+        expected_value_usd: r.expected_value_usd,
+      });
+      totalCapital = cap;
+      totalHours = hrs;
+      totalNet += r.farm.net_usd;
+    }
+    return { picked, totalNet, totalCapital, totalHours };
+  };
+  const byHour = fill((r) => r.farm.net_per_hour_usd);
+  const byScarce = fill(
+    (r) => r.farm.net_usd / Math.max(r.farm.hours / model.portfolio_hours_cap, r.farm.deposit_usd / model.portfolio_capital_cap_usd),
+  );
+  const best = byScarce.totalNet > byHour.totalNet ? byScarce : byHour;
   return {
-    rows: picked,
-    total_net_usd: Math.round(totalNet),
-    total_hours: Math.round(totalHours * 100) / 100,
-    total_capital_usd: totalCapital,
+    rows: best.picked,
+    total_net_usd: Math.round(best.totalNet),
+    total_hours: Math.round(best.totalHours * 100) / 100,
+    total_capital_usd: best.totalCapital,
     capital_cap_usd: model.portfolio_capital_cap_usd,
     hours_cap: model.portfolio_hours_cap,
   };

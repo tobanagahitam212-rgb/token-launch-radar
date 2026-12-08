@@ -53,6 +53,15 @@ export interface LocoRow {
   coverage_80_pct: number;
 }
 
+/** One chain's leave-one-chain-out (LOCO-chain) result: the odds model fitted without this chain's protocols, tested on it. */
+export interface LocoChainRow {
+  chain: string;
+  /** Protocols whose first listed chain is this chain. */
+  n: number;
+  /** Held-out AUC on this chain's protocols. */
+  auc: number;
+}
+
 /** One row of the farm portfolio: a farm-now or marginal protocol the greedy knapsack picked. */
 export interface PortfolioRow {
   slug: string;
@@ -246,8 +255,24 @@ export interface ValidationNumbers {
   odds_auc: number;
   /** Per-fold held-out AUC of the launch-odds model. */
   odds_auc_folds: [number, number];
+  /** Pooled 5-fold held-out AUC of the launch-odds model (same folds, finer split). */
+  odds_auc_5fold: number;
   /** Protocols the odds model was fitted and validated on. */
   odds_n: number;
+  /** Expected calibration error of the raw odds, before Platt calibration (10 bins). */
+  odds_ece_before: number;
+  /** Expected calibration error after Platt calibration (10 bins). */
+  odds_ece_after: number;
+  /** Temporal odds validation: train on older-listed protocols, test on newer-listed ones. */
+  odds_temporal_old_new: number;
+  /** Temporal odds validation, reversed: train on newer-listed, test on older-listed. */
+  odds_temporal_new_old: number;
+  /** Temporal value validation: size curve trained on older-listed comparables, tested on newer-listed ones. */
+  value_rmse_temporal_old_new: number;
+  /** Temporal value validation, reversed. */
+  value_rmse_temporal_new_old: number;
+  /** Leave-one-chain-out odds results, one row per top chain by first-listed-chain count. */
+  loco_chain: LocoChainRow[];
   /** Leave-one-category-out results, one row per category with at least 5 live comparables. */
   loco: LocoRow[];
   /** Pooled LOCO log10 RMSE across all hidden-category comparables. */
@@ -282,13 +307,29 @@ export interface OddsModelSummary {
   auc_folds: [number, number];
   /** Protocols fitted and validated on. */
   n: number;
-  /** Logistic weights: [intercept, log10 TVL, age, growth, ln chains, category token rate, ln category size, TVL vs category median, category rate x log10 TVL], on standardised features. */
+  /**
+   * Logistic weights: [intercept, log10 TVL, age, growth, ln chains, category token rate,
+   * ln category size, TVL vs category median, category rate x log10 TVL,
+   * post-1095 age hinge, has listed date, mean chain token rate, max chain token rate,
+   * versioned name, exchange-prefixed name, wrapped/staked name, digit in slug],
+   * on standardised features.
+   */
   weights: number[];
   /** Feature means and sds, in the same order as the weights after the intercept. */
   means: number[];
   sds: number[];
   /** Median age in days used when a protocol's listed date is unknown. */
   median_age_days: number;
+  /** Feature names, in the same order as the weights after the intercept. */
+  feature_names: string[];
+  /** Platt calibration fitted on the 2-fold held-out scores: calibrated = sigmoid(a + b * logit(raw)). */
+  platt: { a: number; b: number };
+  /** Expected calibration error before Platt (10 bins). */
+  ece_before: number;
+  /** Expected calibration error after Platt (10 bins). */
+  ece_after: number;
+  /** Reliability deciles of the calibrated odds: mean predicted vs observed token rate. */
+  reliability_deciles: { pred_pct: number; obs_pct: number; n: number }[];
 }
 
 /** The model's constants, as the dashboard states them. Every number the model uses is here. */
@@ -355,6 +396,12 @@ export interface RadarData {
   beyond_watchlist: number;
   live_size: number;
   off_list_size: number;
+  /** Excluded-category TVL cap: the 90th percentile of live-comparable TVL; off-list rows in an
+   * excluded category score their size curve on min(TVL, cap), so a $14B CEX cannot outrank the
+   * categories the radar is built to value. */
+  excluded_tvl_cap_usd: number;
+  /** Excluded-category rows whose TVL the cap actually bound. */
+  excluded_capped_rows: number;
   /** The fitted size curve: log10(mcap) = intercept + slope x log10(TVL). */
   size_curve: { intercept: number; slope: number; n: number; resid_sd_log10: number };
   /** Which size curve the held-out comparison selected. */

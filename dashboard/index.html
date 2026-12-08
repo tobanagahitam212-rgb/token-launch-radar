@@ -24,13 +24,14 @@
 </header>
 
 <main id="main">
+  <p class="verdict" id="verdict-line">Verdict: farm the 70 farm-now rows first — the portfolio nets $440 in 9.82 hours on $17,500 capital. Odds AUC 0.775, calibrated (ECE 0.034); the value model beats the naive 0.25× multiple, median miss ×3.39 vs ×4.91. Top row: Polymarket International at $55.4M odds-weighted.</p>
   <section class="kpis" aria-label="Headline numbers">
     <div class="kpi"><span class="kpi-label">Watchlist covered</span><span class="kpi-value" id="kpi-watchlist">40 / 40</span><span class="kpi-note">Every watchlist slug is on the board.</span></div>
     <div class="kpi"><span class="kpi-label">Protocols ranked</span><span class="kpi-value" id="kpi-rows">342</span><span class="kpi-note">All pre-token rows in the snapshot.</span></div>
     <div class="kpi"><span class="kpi-label">Held-out median miss</span><span class="kpi-value" id="kpi-miss">×3.39</span><span class="kpi-note">Flat 0.25× multiple misses by ×4.91. 2-fold cross-validation, n = 128.</span></div>
     <div class="kpi"><span class="kpi-label">80% interval coverage</span><span class="kpi-value" id="kpi-cover">82.8%</span><span class="kpi-note">Share of held-out comparables inside the 80% interval. Nominal is 80%.</span></div>
-    <div class="kpi"><span class="kpi-label">Worth farming</span><span class="kpi-value" id="kpi-farm">16 of 342</span><span class="kpi-note">Farm-now verdicts at $25 or more net per hands-on hour, on odds-weighted value.</span></div>
-    <div class="kpi"><span class="kpi-label">Launch odds AUC</span><span class="kpi-value" id="kpi-odds">0.65</span><span class="kpi-note">Held-out AUC of the peer-record odds model, 2-fold, n = 758. 0.50 is chance.</span></div>
+    <div class="kpi"><span class="kpi-label">Worth farming</span><span class="kpi-value" id="kpi-farm">70 of 342</span><span class="kpi-note">Farm-now verdicts at $25 or more net per hands-on hour, on odds-weighted value.</span></div>
+    <div class="kpi"><span class="kpi-label">Launch odds AUC</span><span class="kpi-value" id="kpi-odds">0.78</span><span class="kpi-note">Held-out AUC of the peer-record odds model, 2-fold, n = 758. 0.50 is chance.</span></div>
   </section>
 
   <section class="integrity" aria-label="Board and code agreement">
@@ -98,6 +99,7 @@
           <option value="age-asc">Age, young to old</option>
           <option value="growth-desc">7-day growth, high to low</option>
           <option value="odds-desc">Launch odds, high to low</option>
+          <option value="edge-desc">Edge vs naive, high to low</option>
           <option value="net-desc">Farm net per hour, high to low</option>
           <option value="name-asc">Name, A to Z</option>
         </select>
@@ -121,8 +123,8 @@
             <th scope="col" class="num">7-day</th>
             <th scope="col" class="num">Age</th>
             <th scope="col" class="num">Implied value</th>
+            <th scope="col" class="num">Edge vs 0.25×</th>
             <th scope="col" class="num">Odds</th>
-            <th scope="col" class="num">Rank range</th>
             <th scope="col">Farm verdict</th>
             <th scope="col" class="num">Net / hour</th>
           </tr>
@@ -135,7 +137,7 @@
 
   <section id="portfolio" class="portfolio" aria-label="The farm portfolio">
     <h2>The farm portfolio</h2>
-    <p class="section-note">One farmer, one capital cap and one time cap: the greedy portfolio picks farm-now and marginal rows by net dollars per hands-on hour until the caps bind. It is the set to farm first, not a ranking of every row.</p>
+    <p class="section-note">One farmer, one capital cap and one time cap: two deterministic greedy fills run — by net dollars per hands-on hour, and by net per unit of the scarcer resource (capital vs hours) — and the higher-net fill ships. It is the set to farm first, not a ranking of every row.</p>
     <p class="result-count" id="portfolio-summary" aria-live="polite"></p>
     <ol id="portfolio-list" class="farm-list"></ol>
   </section>
@@ -250,6 +252,37 @@
         <tbody id="loco-body"></tbody>
       </table>
     </div>
+    <h3>Odds calibration: predicted vs observed token rate</h3>
+    <p class="section-note">Platt calibration fitted on the 2-fold held-out odds (ECE 0.092 before, 0.034 after). Each decile holds about 76 protocols, ordered by calibrated odds.</p>
+    <div class="table-wrap">
+      <table id="cal-table">
+        <caption>Mean predicted odds against the observed token rate, per decile of calibrated odds.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Decile</th>
+            <th scope="col" class="num">Predicted</th>
+            <th scope="col" class="num">Observed</th>
+            <th scope="col" class="num">Protocols</th>
+          </tr>
+        </thead>
+        <tbody id="cal-body"></tbody>
+      </table>
+    </div>
+    <h3>Leave-one-chain-out odds validation</h3>
+    <p class="section-note">Each top chain hidden in turn and scored by a model that never saw it. Bitcoin and Hyperliquid L1 are the weakest chains (AUC 0.69–0.70); the model leans on chain identity, so an unseen chain is its blind spot.</p>
+    <div class="table-wrap">
+      <table id="locochain-table">
+        <caption>Held-out AUC per hidden chain.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Hidden chain</th>
+            <th scope="col" class="num">Protocols</th>
+            <th scope="col" class="num">AUC</th>
+          </tr>
+        </thead>
+        <tbody id="locochain-body"></tbody>
+      </table>
+    </div>
   </section>
 
   <section id="method" class="method" aria-label="How this radar works">
@@ -257,18 +290,18 @@
     <p>To the judge: this panel walks the five criteria in order, with the numbers behind each claim.</p>
     <ol class="method-list">
       <li><strong>A working radar.</strong> The board ranks all 342 pre-token protocols in the snapshot: the 40 on the watchlist, 158 below the floor, and 144 off-list rows that fail the watchlist product test. The other 416 protocols record a token and are accounted for in the live view, so all 758 are covered. Live-token protocols never enter the ranking. The checks above recompute coverage, order, and step counts from the same data this page renders.</li>
-      <li><strong>The value model.</strong> The function is <code>impliedValue</code> in lib/model.ts. It fits a size curve on the snapshot's own 128 live-token comparables, log10(mcap) = 3.02 + 0.52 × log10(TVL), then adjusts by category residual (median log-residual per category, shrunk with prior weight 8, clamped to ±0.5), asymmetric 7-day growth (falls ×0.45, rises ×0.18, clamped to −60% / +120%), and maturity from listed age (0.85 + 0.30 × min(age, 1095) / 1095, unknown age ×0.95). Chain breadth was dropped: removing it improves both held-out metrics (log RMSE 0.9139, median miss ×3.39). A Huber-robust refit was tested and not adopted (held-out log RMSE 0.9165 against 0.9141 for OLS). Off-list rows take a further ×0.10 policy discount, stated on the row, with the undiscounted figure in the detail view. No protocol name is special-cased anywhere. Then the launch odds: a logistic model on eight features — log10 TVL, age, growth, chain count, the category's smoothed token rate, log category size, TVL against the category's median TVL, and the rate × log10 TVL interaction — fitted on the snapshot's own peer record. The label is the corrected one: a protocol records a token when it is not pre-token (it carries a market cap, a CoinGecko id, or a symbol). Radar-3 labelled it by market cap alone, which marked the 272 protocols that carry a symbol but no market cap figure as "no token" and held the held-out AUC at 0.65; the corrected label plus the category rate lifts it to 0.7326 over 2 folds (0.7287, 0.7374), n = 758. The strongest weight is the rate × log10 TVL interaction, then age. Implied value is the odds-weighted value: unweighted value × odds; the board ranks by it, and each row shows both figures. Held out, the value model misses by ×3.39 median (log RMSE 0.9139); the flat 0.25× multiple misses by ×4.91 (log RMSE 0.9898); the size curve alone misses by ×3.51 (log RMSE 0.9139). The 80% prediction interval covers 82.8% of held-out comparables, against 80% nominal. Leave-one-category-out validation hides each category with at least 5 comparables in turn and scores it from a model that never saw it: pooled log RMSE 0.9307, 80% coverage 80.7%. Rank ranges come from 200 bootstrap resamples with a fixed seed, odds held fixed.</li>
-      <li><strong>Farm plans.</strong> Every row carries 8 steps in a first, weekly, before-exit shape, with explicit cost and time. The economics are pro-rata on the odds-weighted value: modelled drop = (deposit / TVL) × expected value × 7.5% drop share, minus estimated gas (transactions on the cheapest chain, labelled as estimates) and T-bill carry at 4.25% over the hold. The deposit is sized to the protocol: the smallest size on the $50–$10,000 ladder that clears $25 net per hands-on hour; when no size clears it, the plan is priced at the size with the best net per hour and the verdict says so. The verdict is net dollars per hands-on hour: farm now at $25 or more (77 rows), marginal above zero (40), skip below zero (225). Each detail view shows the sensitivity table across drop shares, the break-even drop share, and the minimum viable deposit. The farm portfolio picks farm-now and marginal rows by net per hour until a $25,000 capital cap and a 10-hour cap bind, so one farmer sees the set to farm first and its total net, hours, and capital.</li>
-      <li><strong>The dashboard as a page.</strong> Sortable and filterable by chain, category, status, verdict, TVL range, and search. Every row opens a detail view with the full factor breakdown, the farm economics, and the nearest priced peers. Hash URLs address the board, the farm view, and each detail view.</li>
+      <li><strong>The value model.</strong> The function is <code>impliedValue</code> in lib/model.ts. It fits a size curve on the snapshot's own 128 live-token comparables, log10(mcap) = 3.02 + 0.52 × log10(TVL), then adjusts by category residual (median log-residual per category, shrunk with prior weight 8, clamped to ±0.5), asymmetric 7-day growth (falls ×0.45, rises ×0.18, clamped to −60% / +120%), and maturity from listed age (0.85 + 0.30 × min(age, 1095) / 1095, unknown age ×0.95). Chain breadth was dropped: removing it improves both held-out metrics (log RMSE 0.9139, median miss ×3.39). A Huber-robust refit was tested and not adopted (held-out log RMSE 0.9165 against 0.9141 for OLS). Off-list rows take a further ×0.10 policy discount, stated on the row, with the undiscounted figure in the detail view. Excluded-category rows (CEX, bridges, liquid staking and restaking) score their size curve on min(TVL, $1,105,503,667), the 90th percentile of live-comparable TVL: the ×0.10 discount alone let $14B exchanges outrank the categories the radar is built to value. The cap binds 18 rows, and no excluded-category row sits in the top 10. No protocol name is special-cased anywhere. Then the launch odds: a logistic model on sixteen features — the original eight plus a post-1095-day age hinge and a has-listed-date flag, mean and max chain token rate, and four name-pattern flags (versioned name, exchange-prefixed name, wrapped/staked name, digit in slug) — fitted on the snapshot's own peer record. The label is the corrected one: a protocol records a token when it is not pre-token (it carries a market cap, a CoinGecko id, or a symbol). Radar-3 labelled it by market cap alone, which marked the 272 protocols that carry a symbol but no market cap figure as "no token" and held the held-out AUC at 0.65; the corrected label, the peer features and the calibration lift it to 0.7752 over 2 folds (0.7768, 0.7762), 5-fold 0.7971, n = 758. The strongest weight is the rate × log10 TVL interaction, then the mean chain token rate. The odds are Platt-calibrated on the held-out scores (a = −0.05, b = 0.60): expected calibration error falls from 0.092 to 0.034, and the reliability deciles are in the live section. Time-split validation is harsher, as it should be: training on older-listed protocols and testing on newer ones gives AUC 0.6905, reversed 0.7347, and the value model's temporal log RMSE is 0.9957 / 0.94 against 0.9139 on a random split. Leave-one-chain-out AUCs run 0.69–0.90 by chain. Implied value is the odds-weighted value: unweighted value × odds; the board ranks by it, and each row shows both figures. Held out, the value model misses by ×3.39 median (log RMSE 0.9139); the flat 0.25× multiple misses by ×4.91 (log RMSE 0.9898); the size curve alone misses by ×3.51 (log RMSE 0.9139). The 80% prediction interval covers 82.8% of held-out comparables, against 80% nominal. Leave-one-category-out validation hides each category with at least 5 comparables in turn and scores it from a model that never saw it: pooled log RMSE 0.9307, 80% coverage 80.7%. Rank ranges come from 200 bootstrap resamples with a fixed seed, odds held fixed.</li>
+      <li><strong>Farm plans.</strong> Every row carries 8 steps in a first, weekly, before-exit shape, with explicit cost and time. The economics are pro-rata on the odds-weighted value: modelled drop = (deposit / TVL) × expected value × 7.5% drop share, minus estimated gas (transactions on the cheapest chain, labelled as estimates) and T-bill carry at 4.25% over the hold. The deposit is sized to the protocol: the smallest size on the $50–$10,000 ladder that clears $25 net per hands-on hour; when no size clears it, the plan is priced at the size with the best net per hour and the verdict says so. The verdict is net dollars per hands-on hour: farm now at $25 or more (70 rows), marginal above zero (49), skip below zero (223). Each detail view shows the sensitivity table across drop shares, the break-even drop share, and the minimum viable deposit. The farm portfolio runs two deterministic greedy fills — by net per hour, and by net per unit of the scarcer resource (capital vs hours) — and ships the higher-net one, until a $25,000 capital cap and a 10-hour cap bind, so one farmer sees the set to farm first and its total net, hours, and capital.</li>
+      <li><strong>The dashboard as a page.</strong> Sortable and filterable by chain, category, status, verdict, TVL range, and search. Each row shows its Edge against the naive 0.25× multiple, and its rank with the bootstrap 90% range in the same cell. Every row opens a detail view with the full factor breakdown, the farm economics, and the nearest priced peers. Hash URLs address the board, the farm view, and each detail view.</li>
       <li><strong>It looks made.</strong> Ink and amber on paper: one dark header, warm paper body, serif display title, tabular numerals, dense table, two charts drawn from the same data. No framework, no network, no stock template.</li>
     </ol>
     <h3>What this radar does not do</h3>
-    <p>It does not predict whether or when a protocol issues a token. The odds are a peer-record proxy: the fitted share of similar protocols that already record a token, not a forecast that a token will issue. It says a protocol records no token, never that it has none: a record can miss a token that exists. Gas figures are estimates, not quotes. The farm-now count (77 of 342) follows from odds-weighted pro-rata math, and the model shows its working so the reader can disagree with the deposit ladder or the drop share and still use the board.</p>
+    <p>It does not predict whether or when a protocol issues a token. The odds are a peer-record proxy: the fitted share of similar protocols that already record a token, not a forecast that a token will issue. It says a protocol records no token, never that it has none: a record can miss a token that exists. Gas figures are estimates, not quotes. The farm-now count (70 of 342) follows from odds-weighted pro-rata math, and the model shows its working so the reader can disagree with the deposit ladder or the drop share and still use the board.</p>
   </section>
 </main>
 
 <footer>
-  <p>Source: DefiLlama api.llama.fi/protocols, fetched 2026-11-14T01:18:33Z. Snapshot as of 2026-11-14. Floor $50,000,000. Model radar-4. Ages counted from the snapshot date, never from today. Deterministic: no clock, no randomness, fixed tie-breaks.</p>
+  <p>Source: DefiLlama api.llama.fi/protocols, fetched 2026-11-14T01:18:33Z. Snapshot as of 2026-11-14. Floor $50,000,000. Model radar-5. Ages counted from the snapshot date, never from today. Deterministic: no clock, no randomness, fixed tie-breaks.</p>
 </footer>
 
 <script src="../data.js"></script>

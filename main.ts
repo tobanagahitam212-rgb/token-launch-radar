@@ -91,7 +91,9 @@ process.stdout.write(
     `token radar: ${radar.accounting.ranked} ranked + ${radar.accounting.live} live-token = ${radar.accounting.total} accounted for\n` +
     `token radar: size curve ${radar.curve_kind} (OLS ${radar.validation.curve_ols_log_rmse}, Huber ${radar.validation.curve_huber_log_rmse}); terms kept: ${radar.term_selection.filter((t) => t.kept).map((t) => t.term).join(', ') || 'none'}; dropped: ${radar.term_selection.filter((t) => !t.kept).map((t) => t.term).join(', ') || 'none'}\n` +
     `token radar: held-out log RMSE ${radar.validation.log_rmse} (flat 0.25x: ${radar.validation.flat_log_rmse}), median miss x${radar.validation.median_miss_x}, 80% coverage ${radar.validation.coverage_80_pct}%\n` +
-    `token radar: launch odds held-out AUC ${radar.validation.odds_auc} (folds ${radar.validation.odds_auc_folds.join(', ')}), n = ${radar.validation.odds_n}\n` +
+    `token radar: launch odds held-out AUC ${radar.validation.odds_auc} (folds ${radar.validation.odds_auc_folds.join(', ')}), 5-fold ${radar.validation.odds_auc_5fold}, n = ${radar.validation.odds_n}\n` +
+    `token radar: odds calibration ECE ${radar.validation.odds_ece_before} -> ${radar.validation.odds_ece_after} (Platt a=${radar.odds_model.platt.a} b=${radar.odds_model.platt.b}); temporal AUC old->new ${radar.validation.odds_temporal_old_new} new->old ${radar.validation.odds_temporal_new_old}; value RMSE temporal ${radar.validation.value_rmse_temporal_old_new}/${radar.validation.value_rmse_temporal_new_old}\n` +
+    `token radar: excluded-category TVL cap $${radar.excluded_tvl_cap_usd.toLocaleString('en-US')} (live p90) bound ${radar.excluded_capped_rows} rows\n` +
     `token radar: farm verdicts — farm now ${radar.farm_verdicts.farm_now}, marginal ${radar.farm_verdicts.marginal}, skip ${radar.farm_verdicts.skip}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')}, ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

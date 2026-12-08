@@ -63,6 +63,18 @@
   setText('kpi-farm', DATA.farm_verdicts.farm_now + ' of ' + DATA.board_size);
   setText('kpi-odds', DATA.odds_model ? DATA.odds_model.auc.toFixed(2) : 'n/a');
 
+  // ---------- verdict: one line that says what to do first, from the data ----------
+  (function verdict() {
+    var el = document.getElementById('verdict-line');
+    if (!el || !DATA.portfolio || !DATA.odds_model || !rows[0]) return;
+    el.textContent = 'Verdict: farm the ' + DATA.farm_verdicts.farm_now + ' farm-now rows first — the portfolio nets ' +
+      money(DATA.portfolio.total_net_usd) + ' in ' + DATA.portfolio.total_hours + ' hours on ' +
+      money(DATA.portfolio.total_capital_usd) + ' capital. Odds AUC ' + DATA.odds_model.auc.toFixed(3) +
+      ', calibrated (ECE ' + DATA.validation.odds_ece_after + '); the value model beats the naive 0.25× multiple, median miss ×' +
+      DATA.validation.median_miss_x + ' vs ×' + DATA.validation.flat_median_miss_x + '. Top row: ' + rows[0].name +
+      ' at ' + money(rows[0].implied_value_usd) + ' odds-weighted.';
+  })();
+
   // ---------- integrity: recompute the gate's shape from the rendered data ----------
   (function integrity() {
     var list = document.getElementById('integrity-list');
@@ -217,6 +229,10 @@
     });
   })();
 
+  // Edge: the model's unweighted value against the naive flat 0.25x multiple.
+  function edgeVal(r) { return r.unweighted_value_usd / (0.25 * r.tvl_usd); }
+  function edgeText(r) { return '×' + edgeVal(r).toFixed(2); }
+
   var SORTERS = {
     'implied-desc': function (a, b) { return b.implied_value_usd - a.implied_value_usd || a.rank - b.rank; },
     'implied-asc': function (a, b) { return a.implied_value_usd - b.implied_value_usd || a.rank - b.rank; },
@@ -225,6 +241,7 @@
     'age-asc': function (a, b) { return (a.age_days === null ? 1e9 : a.age_days) - (b.age_days === null ? 1e9 : b.age_days) || a.rank - b.rank; },
     'growth-desc': function (a, b) { return (b.change_7d === null ? -1e9 : b.change_7d) - (a.change_7d === null ? -1e9 : a.change_7d) || a.rank - b.rank; },
     'odds-desc': function (a, b) { return b.odds - a.odds || a.rank - b.rank; },
+    'edge-desc': function (a, b) { return edgeVal(b) - edgeVal(a) || a.rank - b.rank; },
     'net-desc': function (a, b) { return b.farm.net_per_hour_usd - a.farm.net_per_hour_usd || a.rank - b.rank; },
     'name-asc': function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : a.rank - b.rank; },
   };
@@ -258,7 +275,7 @@
       var st = statusLabel(r);
       var vd = verdictLabel(r.farm.verdict);
       var flag = r.flags.length ? ' <span class="flag" title="' + esc(r.flags.join('; ')) + '">†</span>' : '';
-      return '<tr><td class="num">' + r.rank + '</td>' +
+      return '<tr><td class="num">#' + r.rank + ' [' + r.rank_lo_90 + '–' + r.rank_hi_90 + ']</td>' +
         '<td class="name-cell"><a href="#/detail/' + esc(r.slug) + '">' + esc(r.name) + '</a>' + flag + '</td>' +
         '<td><span class="badge badge-' + st[0] + '">' + esc(st[1]) + '</span></td>' +
         '<td>' + esc(r.category || '—') + '</td>' +
@@ -267,8 +284,8 @@
         '<td class="num ' + (r.change_7d === null ? '' : r.change_7d < 0 ? 'neg' : 'pos') + '">' + pct(r.change_7d) + '</td>' +
         '<td class="num">' + ageText(r.age_days) + '</td>' +
         '<td class="num">' + money(r.implied_value_usd) + '</td>' +
+        '<td class="num">' + edgeText(r) + '</td>' +
         '<td class="num">' + (r.odds * 100).toFixed(1) + '%</td>' +
-        '<td class="num">' + r.rank_lo_90 + '–' + r.rank_hi_90 + '</td>' +
         '<td><span class="badge badge-' + vd[0] + '">' + esc(vd[1]) + '</span></td>' +
         '<td class="num ' + (r.farm.net_per_hour_usd < 0 ? 'neg' : 'pos') + '">' + money(r.farm.net_per_hour_usd) + '</td></tr>';
     }).join('');
@@ -376,6 +393,18 @@
     if (loco && DATA.validation && DATA.validation.loco) {
       loco.innerHTML = DATA.validation.loco.map(function (r) {
         return '<tr><td>' + esc(r.category) + '</td><td class="num">' + r.n + '</td><td class="num">' + r.log_rmse + '</td><td class="num">' + r.coverage_80_pct + '%</td></tr>';
+      }).join('');
+    }
+    var cal = document.getElementById('cal-body');
+    if (cal && DATA.odds_model && DATA.odds_model.reliability_deciles) {
+      cal.innerHTML = DATA.odds_model.reliability_deciles.map(function (d, i) {
+        return '<tr><td>' + (i + 1) + '</td><td class="num">' + d.pred_pct + '%</td><td class="num">' + d.obs_pct + '%</td><td class="num">' + d.n + '</td></tr>';
+      }).join('');
+    }
+    var lch = document.getElementById('locochain-body');
+    if (lch && DATA.validation && DATA.validation.loco_chain) {
+      lch.innerHTML = DATA.validation.loco_chain.map(function (r) {
+        return '<tr><td>' + esc(r.chain) + '</td><td class="num">' + r.n + '</td><td class="num">' + r.auc + '</td></tr>';
       }).join('');
     }
   })();
