@@ -76,9 +76,9 @@ main { max-width: 1360px; margin: 0 auto; padding: var(--space-4); }
 section { margin-bottom: var(--space-8); }
 .section-note { color: var(--muted); font-size: 13px; max-width: 88ch; }
 
-/* KPI strip: five cards, each with its method in small print. */
+/* KPI strip: six cards, each with its method in small print. */
 .kpis {
-  display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-3);
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--space-3);
   margin-top: var(--space-4);
 }
 .kpi {
@@ -209,6 +209,17 @@ td.name-cell a { color: var(--ink); font-weight: 600; text-decoration: none; }
 .chart-card .bar-label { font-size: 11px; fill: var(--ink); }
 .chart-card .bar-value { font-size: 11px; fill: var(--muted); }
 
+/* Compare and spotlight */
+.compare-form { margin-bottom: var(--space-3); }
+.spot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+.spot-list { margin: 0; padding-left: 20px; }
+.spot-list li { margin-bottom: var(--space-2); font-size: 13px; }
+.spot-list li::marker { font-weight: 700; color: var(--amber); }
+.spot-list li a { color: var(--ink); font-weight: 600; text-decoration: none; }
+@media (hover: hover) {
+  .spot-list li a:hover { text-decoration: underline; color: var(--teal); }
+}
+
 /* Method */
 .method { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: var(--space-4) var(--space-6); }
 .method-list { margin: 0 0 var(--space-3); padding-left: 20px; }
@@ -223,6 +234,7 @@ footer p { font-size: 12px; color: var(--muted); margin: 0; }
   .farm-list { grid-template-columns: repeat(2, 1fr); }
   .charts { grid-template-columns: 1fr; }
   .detail-grid { grid-template-columns: 1fr; }
+  .spot-grid { grid-template-columns: 1fr; }
   h1 { font-size: 28px; }
 }
 @media (max-width: 600px) {
